@@ -1,0 +1,31 @@
+graph TD
+    User[User / Client] -->|1. View/Like| APIGw[API Gateway]
+    User -->|2. Get Feed| FeedSvc[Feed Service]
+    User -->|3. SSE Listen| SSESvc[SSE Service]
+
+    subgraph "Ingestion Layer"
+        APIGw -->|Push Event| Kafka{Kafka Topic}
+        Kafka -->|Consumer Grp A| Archiver[Archiver Worker]
+        Kafka -->|Consumer Grp B| Aggregator[Aggregator Worker]
+    end
+
+    subgraph "Real-Time Signal Layer"
+        Aggregator -.->|Pub New Top| RedisPubSub((Redis Pub/Sub))
+        RedisPubSub -->|Sub| SSESvc
+    end
+
+    subgraph "Storage Layer"
+        Archiver -->|Persist History| Cassa[(Cassandra\nIndicatorHistory)]
+        Aggregator -->|Update Score| RedisRank[(Redis ZSET\nGlobal/Topic Rank)]
+        RedisRank -->|Hydrate Top-N| ViewCache[(Redis\nGlobal Feed Cache)]
+    end
+
+    subgraph "Serving Layer"
+        FeedSvc -->|1. Get Candidates| ViewCache
+        ViewCache -.->|Miss/Topics| RedisRank
+        FeedSvc -->|2. Filter Seen| Bloom[(Redis\nBloom Filter)]
+        FeedSvc -->|3. Personalize| ReRank[Re-Ranking Service]
+        ReRank -->|4. Hydrate Meta| ContentDB[(Content DB\nMetadata)]
+    end
+
+    ContentDB -.->|Body Ref| S3[(S3 Object Storage)]

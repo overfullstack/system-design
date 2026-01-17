@@ -1,0 +1,57 @@
+graph TD
+subgraph Event Sources
+A[Warehouse Scanners]
+B[Delivery Driver Apps]
+C[3rd Party Carrier APIs]
+end
+
+subgraph Write Path
+    direction LR
+    API_GW[API Gateway]
+    IngestionSvc[Ingestion Service]
+    Kafka["Message Queue<br/>(Kafka/PubSub)"]
+    EventProc[Event Processor]
+end
+
+subgraph Read Path
+    direction LR
+    Client[Customer App/Web] --> Read_GW[API Gateway]
+    Read_GW --> TrackerSvc[Tracker Service]
+    TrackerSvc -- "1 Check Cache" --> Cache["Cache<br/>(Redis)"]
+    TrackerSvc -- "2 On Miss, Query DB" --> TrackingDB
+    Cache --> TrackerSvc
+end
+
+subgraph ETA Engine
+    direction LR
+    ETACalcSvc[ETA Calculation Service]
+    ETAKafka["ETA Recalc Queue<br/>(Kafka)"]
+    RouteDB[(Route & Geo DB<br/>PostGIS/GraphDB)]
+    MLModel([ML Model])
+end
+
+subgraph Data Stores
+    TrackingDB[(Tracking History DB<br/>Cassandra / Bigtable)]
+end
+
+A --> API_GW
+B --> API_GW
+C --> API_GW
+API_GW --> IngestionSvc
+IngestionSvc --> Kafka
+Kafka --> EventProc
+EventProc --> TrackingDB
+EventProc -- "Triggers Recalculation" --> ETAKafka
+ETAKafka --> ETACalcSvc
+ETACalcSvc --> TrackingDB
+ETACalcSvc --> RouteDB
+ETACalcSvc --> MLModel
+
+style Client fill:#e3f2fd,stroke:#333
+style API_GW fill:#c8e6c9,stroke:#333
+style Read_GW fill:#c8e6c9,stroke:#333
+style Kafka fill:#ffcdd2,stroke:#333
+style ETAKafka fill:#ffcdd2,stroke:#333
+style TrackingDB fill:#fff9c4,stroke:#333
+style RouteDB fill:#fff9c4,stroke:#333
+style Cache fill:#d1c4e9,stroke:#333

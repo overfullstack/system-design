@@ -1,0 +1,17 @@
+graph TD
+    User[User] -->|Create Schedule| API[Report API Service]
+    API -->|Write| DB[(Metadata DB)]
+    
+    Scheduler[Distributed Scheduler] -->|Poll/Scan| DB
+    Scheduler -->|Publish Job| MQ["Message Queue (Kafka)"]
+    
+    MQ -->|Consume| Worker[Worker Service]
+    
+    subgraph Execution Phase
+    Worker -->|Query| DataSource[(Data Warehouse)]
+    Worker -->|Upload PDF| Blob[(S3/GCS)]
+    Worker -->|Update Status| DB
+    end
+    
+    Worker -->|Notify| Notifier[Notification Service]
+    Notifier -->|Email| User

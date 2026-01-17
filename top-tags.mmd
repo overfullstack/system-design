@@ -1,0 +1,5 @@
+flowchart LR
+    Kafka[Kafka: Tag Events] --> Processor[Flink/Spark Streaming]
+    Processor -- "Aggregated Counts" --> RedisZ[Redis Sorted Set]
+    Dashboard[Client Dashboard] -- "Get Top 10" --> API
+    API -- "ZREVRANGE" --> RedisZ

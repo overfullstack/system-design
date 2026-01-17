@@ -1,0 +1,37 @@
+flowchart TD
+    Client[Client / User] -->|POST /jobs| API_Gateway
+    API_Gateway -->|Auth & Rate Limit| Job_Manager
+    
+    subgraph Job Management
+    Job_Manager[Job Manager Service] <--> DB[(PostgreSQL)]
+    Job_Manager <-->|Limit Check & Frontier| Cache[(Redis Cluster)]
+    Scheduler[Scheduler Service] -.->|Trigger Job| Job_Manager
+    end
+
+    Job_Manager -->|Publish Task| Kafka_Jobs{Kafka: Job Topics}
+    
+    subgraph Execution Plane
+    Kafka_Jobs -->|Consume| Scraper_Workers[Scraper Workers]
+    Scraper_Workers <-->|Rate Limit Check| Cache
+    Scraper_Workers -->|HTTP Req| Proxy_Manager[Proxy Manager]
+    Proxy_Manager -->|Fetch| Target_Site((Target Website))
+    end
+    
+    %% Claim Check Pattern Logic
+    Scraper_Workers -->|1. Upload HTML Blob| S3_Storage[(S3 Bucket)]
+    Scraper_Workers -->|2. Publish Metadata + S3 Link| Kafka_Results{Kafka: Results Topic}
+    
+    Scraper_Workers -->|3. Publish Found Links| Kafka_Links{Kafka: Discovered Links}
+    Kafka_Links -->|Feedback Loop| Job_Manager
+
+    subgraph Data & Delivery
+    Kafka_Results -->|Consume| Results_Handler[Results Handler Service]
+    Results_Handler -->|Index Metadata| DynamoDB[(DynamoDB Metadata)]
+    Results_Handler -->|Notify| Webhook_System[Webhook System]
+    end
+    
+    %% Status Sync Loop
+    Results_Handler -.->|Async Status Update| Kafka_Updates{Kafka: Job Updates}
+    Kafka_Updates -.->|Consume| Job_Manager
+
+    Webhook_System -->|POST| Client

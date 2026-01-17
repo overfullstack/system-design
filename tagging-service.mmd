@@ -1,0 +1,103 @@
+flowchart TD
+    %% User Interface Layer
+    Client([Client Apps])
+    CDN((CDN))
+    LB[Load Balancer]
+    
+    %% Edge Layer
+    subgraph "Edge / Aggregation Layer"
+        Gateway[API Gateway / BFF]
+        Auth[Auth Service]
+        RateLimit[Rate Limiter]
+    end
+
+    %% Microservices Layer
+    subgraph "Service Layer"
+        TagService[Tagging Service]
+        SearchSvc[Search/Typeahead Service]
+        VideoSvc[Video Service]
+        DocSvc[Doc Service]
+        AnalyticsAPI[Analytics API]
+    end
+
+    %% Asynchronous Processing Layer
+    subgraph "Async Worker Layer"
+        StreamProc[Stream Processor #40;Flink/Spark#41;]
+        CDCWorker[CDC Consumer / Replicator]
+        MgmtWorker[Management Worker #40;Merge/Rename#41;]
+        SearchIndexer[Search Indexer]
+        PartitionMonitor[Partition Heat Monitor]
+    end
+
+    %% Data Persistence Layer
+    subgraph "Storage Layer"
+        RedisCache[(Redis Cache)]
+        RedisTrends[(Redis ZSET Trends)]
+        TagConfigMap[(Tag Config / Sharding Map)]
+        
+        subgraph "Primary Data Store (DynamoDB/Cassandra)"
+            EntityTable[Table A: Entity-Centric]
+            TagTable[Table B: Reverse Index]
+            AliasTable[Table C: Aliases]
+            Stream[CDC / Change Stream]
+        end
+        
+        ElasticSearch[(Elasticsearch / Typeahead)]
+        Kafka[Kafka Event Bus]
+    end
+
+    %% --- Connections ---
+
+    %% 1. Ingress
+    Client --> CDN --> LB --> Gateway
+    Gateway -.-> Auth
+    Gateway -.-> RateLimit
+
+    %% 2. Read Path (Get Tags)
+    Gateway -- "GET /tags/{id}" --> TagService
+    TagService -- "1. Check Cache" --> RedisCache
+    RedisCache -. "Miss" .-> TagService
+    TagService -- "2. Read DB" --> EntityTable
+    TagService -- "3. Populate" --> RedisCache
+
+    %% 3. Write Path (Add Tags)
+    Gateway -- "POST /tags" --> TagService
+    TagService -- "1. PutItem" --> EntityTable
+    EntityTable -. "CDC Trigger" .-> Stream
+    Stream -- "Process Stream" --> CDCWorker
+    CDCWorker -- "2. Async Write" --> TagTable
+    CDCWorker -- "3. Publish Event" --> Kafka
+
+    %% 4. Search & Hydration (Find Content)
+    Gateway -- "GET /search/{tag}" --> TagService
+    TagService -- "1. Resolve Alias" --> AliasTable
+    TagService -- "2. Check Shard Config" --> TagConfigMap
+    TagConfigMap -. "Sharding Info" .-> TagService
+    TagService -- "3. Query Index" --> TagTable
+    TagService -- "4. Return IDs" --> Gateway
+    Gateway -- "5. BatchGet Metadata" --> VideoSvc
+    Gateway -- "5. BatchGet Metadata" --> DocSvc
+    Gateway -- "6. Return Hydrated JSON" --> Client
+
+    %% 5. Management (Merge/Rename)
+    Gateway -- "POST /merge" --> TagService
+    TagService -- "Submit Job" --> Kafka
+    Kafka -- "Consume Job" --> MgmtWorker
+    MgmtWorker -- "Read Source" --> TagTable
+    MgmtWorker -- "Batch Update" --> EntityTable
+    MgmtWorker -- "Batch Update" --> TagTable
+    MgmtWorker -- "Update Alias" --> AliasTable
+
+    %% 6. Analytics (Popular Tags & Heat Monitoring)
+    Kafka -- "Tag Events" --> StreamProc
+    StreamProc -- "Window Aggregation" --> RedisTrends
+    StreamProc -. "Hot Key Metrics" .-> PartitionMonitor
+    PartitionMonitor -- "Update Buckets" --> TagConfigMap
+    Gateway -- "GET /popular" --> AnalyticsAPI
+    AnalyticsAPI -- "ZREVRANGE" --> RedisTrends
+
+    %% 7. Typeahead / Autocomplete
+    Gateway -- "GET /autocomplete" --> SearchSvc
+    SearchSvc -- "Prefix Query" --> ElasticSearch
+    Kafka -- "Index Updates" --> SearchIndexer
+    SearchIndexer -- "Update Index" --> ElasticSearch

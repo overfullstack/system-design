@@ -1,0 +1,62 @@
+flowchart TD
+    subgraph Client_Layer [Clients]
+        User[User / Client App]
+    end
+
+    subgraph Edge_Layer [Edge & Distribution]
+        CDN[Global CDN]
+        LB[Load Balancer / API Gateway]
+    end
+
+    subgraph Compute_Layer [Application Cluster]
+        Service[Stateless API Service]
+        Worker[Background Workers]
+    end
+
+    subgraph Caching_Layer [Tiered Caching - Redis]
+        RedisIndex[(Redis ZSET<br>Ordering Indexes<br>#40;Rank, Date, Name#41)]
+        RedisData[(Redis String<br>Node Entities)]
+    end
+
+    subgraph Storage_Layer [Persistence & Search]
+        PrimaryDB[(DynamoDB / Sharded SQL<br>Partition Key: parent_id)]
+        ReadReplica[(Read Replicas)]
+        SearchIndex[(Elasticsearch<br>Permissions & Search)]
+    end
+
+    subgraph Async_Layer [Event Bus]
+        Kafka{Kafka / Event Queue}
+    end
+
+    %% Flows
+    User -- "Public Read (Hot)" --> CDN
+    User -- "API Requests (Auth)" --> LB
+    LB --> Service
+
+    %% Read Path
+    Service -- "1. Check Index (Sort Type)" --> RedisIndex
+    Service -- "2. MGET Entities" --> RedisData
+    RedisIndex -.->|"Miss"| PrimaryDB
+    RedisData -.->|"Miss"| PrimaryDB
+    
+    %% Write Path
+    Service -- "Write (Strong Consistency)" --> PrimaryDB
+    PrimaryDB -.->|"Replication"| ReadReplica
+    
+    %% Async Flows
+    Service -- "Async Events (Reorder/Audit)" --> Kafka
+    Kafka --> Worker
+    Worker -- "Rebalance LexoRank" --> PrimaryDB
+    Worker -- "Index Metadata" --> SearchIndex
+    Worker -- "Consistency Sweeper" --> PrimaryDB
+
+    %% CDN Invalidation
+    Service -.->|"Purge Request"| CDN
+
+    classDef storage fill:#e1f5fe,stroke:#01579b,stroke-width:2px;
+    classDef compute fill:#fff3e0,stroke:#e65100,stroke-width:2px;
+    classDef cache fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px;
+    
+    class PrimaryDB,ReadReplica,SearchIndex storage;
+    class Service,Worker compute;
+    class RedisIndex,RedisData cache;
